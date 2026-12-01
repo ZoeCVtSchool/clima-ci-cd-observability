@@ -123,16 +123,21 @@ def health() -> dict[str, str]:
 
 @app.get("/api/weather/{city}")
 def get_weather(city: str) -> dict[str, object]:
-    with sqlite3.connect(DATABASE_PATH) as connection:
+    connection = sqlite3.connect(DATABASE_PATH)
+    try:
         connection.row_factory = sqlite3.Row
-        row = connection.execute(
+        cursor = connection.cursor()
+        cursor.execute(
             """
             SELECT city, temperature_c, condition, humidity_pct
             FROM weather
             WHERE slug = ?
             """,
             (city.casefold(),),
-        ).fetchone()
+        )
+        row = cursor.fetchone()
+    finally:
+        connection.close()
 
     if row is None:
         logger.warning("Weather lookup not found", extra={"city": city})
