@@ -7,10 +7,13 @@ services:
       OTEL_SERVICE_NAME: clima-api
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       DATABASE_PATH: /data/weather.db
+      APP_SESSION_SECRET: ${APP_SESSION_SECRET:?Set APP_SESSION_SECRET in .env}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      SESSION_MAX_AGE_SECONDS: ${SESSION_MAX_AGE_SECONDS:-28800}
     volumes:
       - weather_data:/data
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test:
         - CMD

@@ -2,12 +2,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
+from app import users
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     database_path = tmp_path / "weather.db"
     monkeypatch.setattr(main, "DATABASE_PATH", database_path)
+    monkeypatch.setattr(users, "DATABASE_PATH", database_path)
     with TestClient(main.app) as test_client:
         yield test_client
 

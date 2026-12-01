@@ -3,6 +3,11 @@ import os
 from playwright.sync_api import Page, expect
 
 
+def test_optional_pipeline_failure_demonstration():
+    if os.getenv("DEMO_FAIL_PLAYWRIGHT") == "1":
+        raise AssertionError("Fallo intencional de demostración: Playwright bloquea el deploy.")
+
+
 def test_weather_dashboard_loads_api_data(page: Page):
     page.goto(os.getenv("BASE_URL", "http://127.0.0.1:8000"))
 

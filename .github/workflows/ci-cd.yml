@@ -38,6 +38,11 @@ jobs:
       - name: Install Playwright browser
         run: python -m playwright install --with-deps chromium
 
+      - name: Generate ephemeral session secret for tests
+        run: |
+          echo "APP_SESSION_SECRET=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
+          echo "SESSION_COOKIE_SECURE=false" >> "$GITHUB_ENV"
+
       - name: Run backend tests
         run: pytest tests/unit
 
@@ -56,6 +61,7 @@ jobs:
       - name: Run Playwright end-to-end tests
         env:
           BASE_URL: http://127.0.0.1:8000
+          DEMO_FAIL_PLAYWRIGHT: ${{ vars.DEMO_FAIL_PLAYWRIGHT }}
         run: pytest tests/e2e
 
       - name: Show application log on failure

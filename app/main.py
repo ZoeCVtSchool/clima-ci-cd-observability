@@ -2,15 +2,19 @@ from contextlib import asynccontextmanager
 import logging
 import os
 import sqlite3
+import time
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from opentelemetry import metrics, trace
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.sqlite3 import SQLite3Instrumentor
 from opentelemetry.sdk.resources import Resource
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.users import initialize_users_database, router as users_router
 
 DATABASE_PATH = Path(os.getenv("DATABASE_PATH", "/tmp/clima-demo.db"))
 STATIC_DIR = Path(__file__).parent / "static"
@@ -21,6 +25,9 @@ SEED_DATA = (
 )
 
 logger = logging.getLogger("clima")
+SESSION_SECRET = os.getenv("APP_SESSION_SECRET", "")
+SESSION_MAX_AGE_SECONDS = int(os.getenv("SESSION_MAX_AGE_SECONDS", "28800"))
+SESSION_COOKIE_SECURE = os.getenv("SESSION_COOKIE_SECURE", "true").casefold() == "true"
 
 
 def configure_telemetry() -> None:
@@ -77,8 +84,10 @@ if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):
 
 def initialize_database() -> None:
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DATABASE_PATH) as connection:
-        connection.execute(
+    connection = sqlite3.connect(DATABASE_PATH)
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS weather (
                 slug TEXT PRIMARY KEY,
@@ -89,7 +98,7 @@ def initialize_database() -> None:
             )
             """
         )
-        connection.executemany(
+        cursor.executemany(
             """
             INSERT OR IGNORE INTO weather
                 (slug, city, temperature_c, condition, humidity_pct)
@@ -97,18 +106,68 @@ def initialize_database() -> None:
             """,
             SEED_DATA,
         )
+        connection.commit()
+    finally:
+        connection.close()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if len(SESSION_SECRET.encode("utf-8")) < 32:
+        raise RuntimeError("APP_SESSION_SECRET must contain at least 32 bytes")
+    if SESSION_MAX_AGE_SECONDS < 60:
+        raise RuntimeError("SESSION_MAX_AGE_SECONDS must be at least 60")
     initialize_database()
+    initialize_users_database()
     logger.info("Application started")
     yield
 
 
 app = FastAPI(title="Clima Demo API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    session_cookie="clima_session",
+    max_age=SESSION_MAX_AGE_SECONDS,
+    same_site="lax",
+    https_only=SESSION_COOKIE_SECURE,
+)
 if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):
     FastAPIInstrumentor.instrument_app(app)
+
+http_meter = metrics.get_meter("clima-api")
+http_request_counter = http_meter.create_counter(
+    "clima.http.requests",
+    unit="{request}",
+    description="HTTP requests handled by the Clima API",
+)
+http_request_duration = http_meter.create_histogram(
+    "clima.http.request.duration",
+    unit="s",
+    description="HTTP request duration in seconds",
+)
+
+app.include_router(users_router)
+
+
+@app.middleware("http")
+async def record_http_metrics(request: Request, call_next):
+    start_time = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        endpoint = getattr(route, "path", "unmatched")
+        attributes = {
+            "http.request.method": request.method,
+            "http.route": endpoint,
+            "http.response.status_code": status_code,
+        }
+        http_request_counter.add(1, attributes)
+        http_request_duration.record(time.perf_counter() - start_time, attributes)
 
 
 @app.get("/", include_in_schema=False)
