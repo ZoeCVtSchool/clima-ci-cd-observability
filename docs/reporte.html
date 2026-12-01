@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reporte de CI/CD y Observabilidad — Proyecto Parcial 2</title>
+  <style>
+    @page { size: letter; margin: 2.2cm; }
+    :root { font-family: Georgia, "Times New Roman", serif; color: #202b3c; line-height: 1.65; }
+    body { max-width: 900px; margin: 2rem auto; padding: 0 1.2rem; }
+    h1, h2, h3 { color: #15345b; line-height: 1.2; }
+    h1 { font-size: 2rem; }
+    h2 { margin-top: 2.2rem; border-bottom: 1px solid #d5deeb; padding-bottom: .35rem; }
+    p { text-align: justify; }
+    a { color: #145a91; overflow-wrap: anywhere; }
+    .cover { min-height: 90vh; display: flex; flex-direction: column; justify-content: space-between; text-align: center; page-break-after: always; }
+    .cover p, .center { text-align: center; }
+    .institution { margin-top: 3rem; font-size: 1.1rem; font-weight: bold; }
+    .title { margin: 4rem auto 1rem; max-width: 700px; font-size: 2.25rem; }
+    .subtitle { font-size: 1.15rem; color: #4a607d; }
+    .student { margin: 3rem auto; line-height: 1.9; }
+    .small { color: #596a81; font-size: .9rem; }
+    figure { margin: 1.5rem auto; break-inside: avoid; }
+    figure svg { display: block; width: 100%; height: auto; border: 1px solid #d9e1eb; border-radius: 8px; background: #fbfdff; }
+    figcaption { margin-top: .55rem; text-align: center; color: #425570; font-size: .9rem; }
+    table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .92rem; }
+    th, td { padding: .6rem; border: 1px solid #d4dce8; text-align: left; vertical-align: top; }
+    th { background: #eef4fa; }
+    .pending { padding: .8rem 1rem; border-left: 4px solid #c17816; background: #fff7e8; }
+    .page { page-break-before: always; }
+    @media print { body { max-width: none; margin: 0; padding: 0; } a { color: inherit; text-decoration: none; } }
+  </style>
+</head>
+<body>
+  <section class="cover">
+    <div>
+      <p class="institution">UNIVERSIDAD TECNOLÓGICA DE QUERÉTARO</p>
+      <p>GESTIÓN DEL PROCESO DE DESARROLLO DE SOFTWARE</p>
+      <p class="small">Proyecto Parcial 2</p>
+      <h1 class="title">Arquitectura de Entrega Continua, Pruebas Automatizadas y Observabilidad</h1>
+      <p class="subtitle">Aplicación demostrativa Clima Observability</p>
+    </div>
+    <div class="student">
+      <p><strong>Presenta:</strong> [Nombre del estudiante]</p>
+      <p><strong>Matrícula:</strong> 2023171054</p>
+      <p><strong>Grupo:</strong> IDGS16</p>
+      <p><strong>Docente:</strong> [Nombre del docente]</p>
+    </div>
+    <p>Querétaro, Qro. — 30 de noviembre de 2026</p>
+  </section>
+
+  <h2>Resumen ejecutivo</h2>
+  <p>Este proyecto establece una base reproducible para integrar pruebas automatizadas, entrega condicionada y observabilidad centralizada de una aplicación web académica. La solución de referencia usa FastAPI, una interfaz HTML, persistencia SQLite, pytest y Playwright. La instrumentación OpenTelemetry exporta trazas, métricas y logs a un OpenTelemetry Collector, que reenvía los datos a OpenObserve. Un receptor adicional del Collector obtiene métricas disponibles del sistema operativo Linux de EC2.</p>
+  <p>El workflow de GitHub Actions ejecuta las pruebas de backend y navegador; después registra el resultado con identificador de commit, rama, usuario y ejecución. El despliegue a EC2 solo se permite para cambios en la rama principal cuando las pruebas y el registro en OpenObserve resultan exitosos. La infraestructura todavía no está provisionada, por lo que las URL y evidencias operativas se identifican explícitamente como pendientes y no se presentan resultados simulados como si fueran mediciones reales.</p>
+
+  <h2>1. Introducción</h2>
+  <p>La integración y entrega continuas reducen errores al verificar cada cambio antes de publicarlo. En esta práctica, la verificación combina pruebas unitarias de la API con pruebas de extremo a extremo en navegador. La telemetría ayuda a relacionar el cambio de software con sus efectos: los logs aportan eventos, las métricas resumen comportamiento y las trazas muestran la secuencia de una petición, incluida la consulta a SQLite.</p>
+  <p>El alcance es una aplicación educativa de demostración y una plantilla de despliegue. No representa un pronóstico meteorológico real ni procesa datos personales. La ejecución en AWS depende de crear la instancia, configurar secretos y publicar el código en un repositorio GitHub propio.</p>
+
+  <h2>2. Objetivos y alcance</h2>
+  <ul>
+    <li>Ejecutar pruebas backend con pytest y flujos de interfaz con Playwright.</li>
+    <li>Impedir la conexión SSH de despliegue a EC2 si las pruebas o el registro de CI fallan.</li>
+    <li>Registrar en OpenObserve el resultado de CI y el resultado del intento de despliegue.</li>
+    <li>Exportar logs estructurados, trazas HTTP/SQLite y métricas de latencia/volumen/error HTTP mediante OpenTelemetry.</li>
+    <li>Recolectar CPU, memoria, disco y red visibles desde Linux en la instancia EC2.</li>
+  </ul>
+
+  <h2>3. Arquitectura propuesta</h2>
+  <p>GitHub Actions ejecuta la suite sobre cada cambio hacia la rama principal. El reporte de CI se envía al stream <code>ci_events</code> de OpenObserve incluso cuando una prueba falla. Solo después de que ese job finaliza correctamente se permite ejecutar el job de despliegue. En la instancia, la API envía OTLP al Collector por la red privada de Docker. El Collector reúne la telemetría de la app y métricas del host, y las entrega a OpenObserve.</p>
+  <figure>
+    <svg viewBox="0 0 900 330" role="img" aria-label="Diagrama de arquitectura de CI/CD y observabilidad">
+      <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#47749e"/></marker></defs>
+      <rect x="25" y="35" width="240" height="105" rx="14" fill="#edf5ff" stroke="#5282ae" stroke-width="2"/>
+      <text x="145" y="70" text-anchor="middle" font-size="18" font-weight="bold" fill="#183c60">GitHub Actions</text>
+      <text x="145" y="98" text-anchor="middle" font-size="14" fill="#334d68">pytest + Playwright</text>
+      <text x="145" y="120" text-anchor="middle" font-size="13" fill="#334d68">registro CI y gate</text>
+      <rect x="340" y="35" width="220" height="105" rx="14" fill="#eef8f0" stroke="#5d9b6b" stroke-width="2"/>
+      <text x="450" y="70" text-anchor="middle" font-size="18" font-weight="bold" fill="#205b31">EC2 / Docker</text>
+      <text x="450" y="98" text-anchor="middle" font-size="14" fill="#334d68">FastAPI + interfaz</text>
+      <text x="450" y="120" text-anchor="middle" font-size="13" fill="#334d68">SQLite + OpenTelemetry</text>
+      <rect x="650" y="35" width="220" height="105" rx="14" fill="#fff5e8" stroke="#c58b3d" stroke-width="2"/>
+      <text x="760" y="70" text-anchor="middle" font-size="18" font-weight="bold" fill="#795119">OpenObserve</text>
+      <text x="760" y="98" text-anchor="middle" font-size="14" fill="#334d68">CI, logs, trazas</text>
+      <text x="760" y="120" text-anchor="middle" font-size="13" fill="#334d68">métricas y dashboards</text>
+      <rect x="390" y="210" width="140" height="75" rx="12" fill="#f3f0ff" stroke="#8170b7" stroke-width="2"/>
+      <text x="460" y="240" text-anchor="middle" font-size="16" font-weight="bold" fill="#473c77">OTel Collector</text>
+      <text x="460" y="263" text-anchor="middle" font-size="13" fill="#334d68">OTLP + hostmetrics</text>
+      <path d="M265 86 H330" stroke="#47749e" stroke-width="3" marker-end="url(#arrow)"/>
+      <text x="297" y="74" text-anchor="middle" font-size="12" fill="#334d68">si pasa + evento OK</text>
+      <path d="M210 35 C315 0 590 0 700 35" fill="none" stroke="#47749e" stroke-width="3" marker-end="url(#arrow)"/>
+      <text x="455" y="17" text-anchor="middle" font-size="12" fill="#334d68">evento CI</text>
+      <path d="M465 150 V200" stroke="#47749e" stroke-width="3" marker-end="url(#arrow)"/>
+      <text x="535" y="182" text-anchor="middle" font-size="12" fill="#334d68">telemetría del servicio</text>
+      <path d="M530 247 H635" stroke="#47749e" stroke-width="3" marker-end="url(#arrow)"/>
+      <text x="582" y="235" text-anchor="middle" font-size="12" fill="#334d68">OTLP interno</text>
+      <text x="35" y="270" font-size="12" fill="#5c6e83">El dashboard OpenObserve se mantiene accesible mediante túnel SSH hasta configurar dominio y TLS.</text>
+    </svg>
+    <figcaption><strong>Figura 1.</strong> Componentes y flujos de CI/CD y observabilidad de la solución propuesta.</figcaption>
+  </figure>
+
+  <h2>4. Implementación técnica</h2>
+  <h3>4.1 Aplicación y persistencia</h3>
+  <p>La interfaz presenta datos de muestra para tres ciudades. La API FastAPI expone la consulta de salud y el endpoint de clima; los datos se consultan desde SQLite. La instrumentación de FastAPI captura duración, método, ruta y código HTTP, y la instrumentación de SQLite permite observar la consulta en la traza asociada. Se incluye un endpoint de error controlado para validar la visualización de errores en ambiente de práctica.</p>
+  <h3>4.2 Pruebas automatizadas</h3>
+  <p>pytest valida las respuestas correctas, la lectura desde SQLite, el caso 404 y la respuesta 500 de demostración. Playwright valida que la UI cargue datos del backend y que cambiar la ciudad actualice los valores visibles. GitHub Actions ejecuta primero las pruebas de backend y después inicia la aplicación para la suite E2E.</p>
+  <h3>4.3 Despliegue condicionado</h3>
+  <p>El workflow procesa la rama <code>main</code>. El job de registro se ejecuta con condición <code>always()</code> para intentar documentar tanto los éxitos como los fallos de pruebas. El job de EC2 requiere que pruebas y registro terminen correctamente, y además solo se activa en un push a la rama principal. SSH verifica una host key configurada previamente; no se acepta una huella recolectada de forma no verificada en tiempo de ejecución.</p>
+  <h3>4.4 Observabilidad</h3>
+  <p>La aplicación exporta logs, métricas y trazas OTLP/HTTP al Collector. En el host Linux, hostmetrics obtiene métricas de CPU, memoria, disco, filesystem, procesos y tráfico de red por interfaz. Los bytes de red son contadores acumulativos; el dashboard debe derivar una tasa por intervalo para expresarla como throughput. Se propone un stream de eventos CI que contenga commit, rama, actor, ejecución, tipo de evento y resultado.</p>
+
+  <h2>5. Flujo de CI/CD</h2>
+  <figure>
+    <svg viewBox="0 0 900 235" role="img" aria-label="Secuencia de pruebas, registro y despliegue">
+      <defs><marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#47749e"/></marker></defs>
+      <rect x="25" y="55" width="175" height="75" rx="12" fill="#edf5ff" stroke="#5282ae" stroke-width="2"/>
+      <text x="112" y="86" text-anchor="middle" font-size="16" font-weight="bold">Commit / PR</text><text x="112" y="109" text-anchor="middle" font-size="13">GitHub Actions</text>
+      <rect x="250" y="55" width="175" height="75" rx="12" fill="#edf5ff" stroke="#5282ae" stroke-width="2"/>
+      <text x="337" y="86" text-anchor="middle" font-size="16" font-weight="bold">pytest + E2E</text><text x="337" y="109" text-anchor="middle" font-size="13">Playwright</text>
+      <rect x="475" y="55" width="175" height="75" rx="12" fill="#fff5e8" stroke="#c58b3d" stroke-width="2"/>
+      <text x="562" y="86" text-anchor="middle" font-size="16" font-weight="bold">OpenObserve</text><text x="562" y="109" text-anchor="middle" font-size="13">registrar resultado</text>
+      <rect x="700" y="55" width="175" height="75" rx="12" fill="#eef8f0" stroke="#5d9b6b" stroke-width="2"/>
+      <text x="787" y="86" text-anchor="middle" font-size="16" font-weight="bold">Despliegue EC2</text><text x="787" y="109" text-anchor="middle" font-size="13">push main + pruebas OK</text>
+      <path d="M200 92 H240" stroke="#47749e" stroke-width="3" marker-end="url(#arrow2)"/>
+      <path d="M425 92 H465" stroke="#47749e" stroke-width="3" marker-end="url(#arrow2)"/>
+      <path d="M650 92 H690" stroke="#47749e" stroke-width="3" marker-end="url(#arrow2)"/>
+      <path d="M337 137 V180 H562 V137" fill="none" stroke="#b65c53" stroke-width="2" marker-end="url(#arrow2)"/>
+      <text x="448" y="203" text-anchor="middle" font-size="13" fill="#8b3029">Si falla: registrar fallo y bloquear despliegue</text>
+    </svg>
+    <figcaption><strong>Figura 2.</strong> Secuencia de validación, trazabilidad y autorización del despliegue.</figcaption>
+  </figure>
+
+  <h2>6. Tableros y alertas propuestos</h2>
+  <figure>
+    <svg viewBox="0 0 900 300" role="img" aria-label="Boceto conceptual de dashboard de observabilidad">
+      <rect x="20" y="20" width="860" height="260" rx="12" fill="#f7f9fc" stroke="#c8d3e1" stroke-width="2"/>
+      <text x="45" y="52" font-size="19" font-weight="bold" fill="#15345b">Clima Demo — Observabilidad (boceto)</text>
+      <rect x="42" y="72" width="194" height="82" rx="8" fill="#fff" stroke="#d4dce8"/><text x="58" y="98" font-size="13">Latencia HTTP</text><path d="M58 132 L85 120 L113 126 L142 103 L170 114 L218 94" fill="none" stroke="#2b82c4" stroke-width="3"/>
+      <rect x="253" y="72" width="194" height="82" rx="8" fill="#fff" stroke="#d4dce8"/><text x="269" y="98" font-size="13">Errores 5xx</text><path d="M269 132 L299 132 L329 121 L359 132 L389 132 L429 109" fill="none" stroke="#c55c52" stroke-width="3"/>
+      <rect x="464" y="72" width="194" height="82" rx="8" fill="#fff" stroke="#d4dce8"/><text x="480" y="98" font-size="13">CPU / Memoria EC2</text><path d="M480 129 L510 113 L540 119 L570 104 L600 115 L640 98" fill="none" stroke="#6b67b1" stroke-width="3"/>
+      <rect x="675" y="72" width="182" height="82" rx="8" fill="#fff" stroke="#d4dce8"/><text x="691" y="98" font-size="13">Red (bytes/s)</text><path d="M691 132 L721 122 L751 128 L781 104 L811 111 L840 94" fill="none" stroke="#3b9566" stroke-width="3"/>
+      <rect x="42" y="171" width="397" height="84" rx="8" fill="#fff" stroke="#d4dce8"/><text x="58" y="197" font-size="13">Eventos CI/CD: commit · rama · actor · resultado</text><text x="58" y="224" font-size="12" fill="#60718a">Trazas relacionadas con solicitudes y consultas SQLite</text>
+      <rect x="456" y="171" width="401" height="84" rx="8" fill="#fff7e8" stroke="#d9b87d"/><text x="472" y="197" font-size="13" font-weight="bold">Temperatura física: no disponible en EC2 estándar</text><text x="472" y="224" font-size="12" fill="#725724">No se graficará un valor estimado como si fuera sensor real.</text>
+    </svg>
+    <figcaption><strong>Figura 3.</strong> Boceto conceptual de paneles; no es una captura de un OpenObserve ya provisionado.</figcaption>
+  </figure>
+  <p>Se recomienda alertar ante errores 5xx sostenidos, aumento de latencia p95, uso de memoria por encima del umbral operativo, filesystem próximo a llenarse y ausencia de telemetría. Los umbrales concretos deben acordarse después de observar la carga normal y la capacidad asignada.</p>
+
+  <h2>7. Criterios de aceptación y evidencia</h2>
+  <table>
+    <thead><tr><th>Criterio</th><th>Implementación</th><th>Estado verificable</th></tr></thead>
+    <tbody>
+      <tr><td>Commit defectuoso detectado; evento registrado y despliegue bloqueado.</td><td>pytest/Playwright y job ci-event con condición always; deploy requiere tests y ci-event exitosos.</td><td>8 pruebas locales pasan; evento hospedado y bloqueo SSH pendientes de GitHub Secrets.</td></tr>
+      <tr><td>Commit válido desplegado en EC2 y evento registrado.</td><td>Job de despliegue SSH condicionado a push exitoso en main y reporte CI.</td><td>Pendiente de provisionar EC2 y configurar host key/secrets.</td></tr>
+      <tr><td>Logs, trazas, métricas y recursos visibles en OpenObserve.</td><td>Instrumentación OTLP, Collector y receptores hostmetrics declarados en Compose.</td><td>Pendiente de iniciar servicios y confirmar ingesta real.</td></tr>
+      <tr><td>CPU, red, temperatura y RAM en el dashboard.</td><td>CPU, red y memoria disponibles; se explica la limitación de temperatura de EC2.</td><td>Temperatura física no expuesta por la VM EC2 estándar.</td></tr>
+    </tbody>
+  </table>
+  <p class="pending"><strong>Nota de evidencia:</strong> esta entrega contiene arquitectura, configuración y pruebas preparadas. No se afirma que exista un servidor ni que se haya realizado un despliegue o captura de dashboard. Esos elementos requieren infraestructura AWS, configuración de OpenObserve y ejecución del workflow.</p>
+
+  <h2>8. Enlaces de entrega</h2>
+  <table>
+    <tbody>
+      <tr><th>Repositorio GitHub</th><td><a href="https://github.com/USUARIO/REPOSITORIO">Pendiente: crear repositorio y sustituir por su URL real.</a></td></tr>
+      <tr><th>Aplicación en EC2</th><td>Pendiente: <code>https://DOMINIO</code> o URL protegida definida para la instancia.</td></tr>
+      <tr><th>OpenObserve</th><td>Dashboard disponible por túnel SSH en <code>http://127.0.0.1:5080</code> después de provisionar EC2.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>9. Seguridad y gestión de credenciales</h2>
+  <p>Las contraseñas y llaves privadas no forman parte del reporte ni del repositorio. La cuenta de OpenObserve y su secreto se almacenan en GitHub Actions Secrets y en el archivo `.env` privado del servidor. La identidad AWS del workflow se obtiene con OIDC, sin claves IAM permanentes; el rol temporal autoriza únicamente el ingreso SSH desde la IP actual del runner y elimina esa regla al terminar. La llave EC2 dedicada al workflow se limita al usuario de despliegue; su huella pública se verifica antes de registrar <code>EC2_KNOWN_HOSTS</code>. El dashboard no se publica directamente en el puerto público y se consulta inicialmente mediante túnel SSH. Se recomienda rotar credenciales ante cualquier exposición accidental.</p>
+
+  <h2>10. Conclusiones</h2>
+  <p>La solución establece el recorrido de una modificación desde las pruebas automáticas hasta el despliegue y la consulta de telemetría. El gate de CI reduce el riesgo de desplegar una versión que falla en backend o en la interfaz, mientras que los eventos enviados a OpenObserve hacen trazable el resultado por commit y actor. La aplicación y la persistencia de demostración permiten recorrer una petición HTTP hasta su consulta SQLite.</p>
+  <p>La entrega queda lista para publicarse en un repositorio independiente y conectarse a una instancia EC2. Para declarar cumplidos los criterios operativos hacen falta crear los recursos, configurar secretos y completar una ejecución real que genere evidencias. La lectura de temperatura física no es técnicamente posible desde una EC2 virtual estándar; debe excluirse, reemplazarse por una métrica disponible o cubrirse con hardware con sensor expuesto.</p>
+</body>
+</html>
