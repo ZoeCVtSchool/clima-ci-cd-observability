@@ -118,7 +118,7 @@ def home() -> FileResponse:
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "fallo"}
+    return {"status": "ok"}
 
 
 @app.get("/api/weather/{city}")
